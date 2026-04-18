@@ -1,17 +1,14 @@
+import { PrismaClient } from "@prisma/client";
 import { ApolloServer, gql } from "apollo-server";
 
-const todos = [
-	{
-		id: "1",
-		title: "GraphQLを勉強する",
-		completed: false,
-	},
-	{
-		id: "2",
-		title: "Reactを勉強する",
-		completed: false,
-	},
-];
+import { PrismaBetterSqlite3 } from "@prisma/adapter-better-sqlite3";
+
+const adapter = new PrismaBetterSqlite3({ url: "file:./dev.db" });
+const prisma = new PrismaClient({ adapter });
+
+type Context = {
+	prisma: PrismaClient;
+};
 
 const typeDefs = gql`
 	type Todo {
@@ -32,39 +29,45 @@ const typeDefs = gql`
 `;
 
 const resolvers = {
+	// 記事では非同期関数になっていたが、なくても成立するため省略
+	// 戻り値がPromiseの場合、Apollo Serverが自動で.then()で待機してくれる
+	// https://graphql.org/learn/execution/#asynchronous-resolvers
+	// Query: {
+	// 	getTodos: (_: unknown, args: any, context: Context) => {
+	// 		return context.prisma.todo.findMany();
+	// 	},
+	// },
 	Query: {
-		getTodos: () => {
-			return todos;
+		getTodos: async (_: unknown, args: any, context: Context) => {
+			return await context.prisma.todo.findMany();
 		},
 	},
 	Mutation: {
-		addTodo: (_: unknown, { title }: { title: string }) => {
-			const newTodo = {
-				id: String(todos.length + 1),
-				title,
-				completed: false,
-			};
-			todos.push(newTodo);
-			return newTodo;
+		addTodo: (_: unknown, { title }: { title: string }, context: Context) => {
+			return context.prisma.todo.create({
+				data: {
+					title,
+					completed: false,
+				},
+			});
 		},
 		updateTodo: (
 			_: unknown,
 			{ id, completed }: { id: string; completed: boolean },
+			context: Context,
 		) => {
-			const todo = todos.find((todo) => todo.id === id);
-			if (!todo) {
-				throw new Error("Todo not found");
-			}
-			todo.completed = completed;
-			return todo;
+			return context.prisma.todo.update({
+				where: { id },
+				data: {
+					id,
+					completed,
+				},
+			});
 		},
-		deleteTodo: (_: unknown, { id }: { id: string }) => {
-			const index = todos.findIndex((todo) => todo.id === id);
-			if (index === -1) {
-				throw new Error("Todo not found");
-			}
-			const deletedTodo = todos.splice(index, 1);
-			return deletedTodo[0];
+		deleteTodo: (_: unknown, { id }: { id: string }, context: Context) => {
+			return context.prisma.todo.delete({
+				where: { id },
+			});
 		},
 	},
 };
@@ -72,6 +75,7 @@ const resolvers = {
 const server = new ApolloServer({
 	typeDefs,
 	resolvers,
+	context: () => ({ prisma }),
 });
 
 server.listen().then(({ url }) => {
